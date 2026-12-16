@@ -1,127 +1,314 @@
 package io.stretchx;
-import android.app.Activity;
+import android.app.*;
 import android.content.*;
+import android.content.pm.*;
 import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.*;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
-import rikka.shizuku.Shizuku;
+import android.text.*;
+import java.util.ArrayList;
 import java.util.concurrent.*;
+import rikka.shizuku.Shizuku;
+
 public class Main extends Activity {
- FrameLayout root;
- TextView status,label;
+ static final int BG=0xff10191f,CARD=0xff1b282f,SOFT=0xff293a42,INK=0xffecf3f5,
+   DIM=0xffb1c2ca,MINT=0xff84dcc4;
+ FrameLayout root,panel;
+ LinearLayout home;
+ TextView status,amount,bubble,live;
  SeekBar slider;
- int percent=130;
- VirtualDisplay display;
- Surface surface;
+ SharedPreferences prefs;
+ ComponentName selected;
+ int percent,bufferWidth;
  TextureView game;
+ Surface surface;
+ VirtualDisplay display;
+ boolean binding,inputFailed;
  IBridge bridge;
- boolean bound;
- final ExecutorService queue=Executors.newSingleThreadExecutor();
  Shizuku.UserServiceArgs args;
+ final ExecutorService queue=Executors.newSingleThreadExecutor();
+ final Handler ui=new Handler(Looper.getMainLooper());
+ int dp(int d){return Math.round(d*getResources().getDisplayMetrics().density);}
+ GradientDrawable bg(int color,int radius){
+  GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;
+ }
+ LinearLayout box(boolean vertical){
+  LinearLayout b=new LinearLayout(this);b.setOrientation(vertical?1:0);b.setGravity(Gravity.CENTER_VERTICAL);return b;
+ }
+ TextView text(String s,int size,int color){
+  TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);
+  t.setTypeface(Typeface.create("sans-serif-medium",0));return t;
+ }
+ TextView button(String s,boolean accent,Runnable action){
+  TextView b=text(s,15,accent?BG:INK);b.setGravity(Gravity.CENTER);
+  b.setBackground(bg(accent?MINT:SOFT,15));b.setOnClickListener(v->action.run());return b;
+ }
+ void add(LinearLayout b,View v,int h,int gap){
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,h<0?h:dp(h));lp.topMargin=dp(gap);b.addView(v,lp);
+ }
+ void part(LinearLayout b,View v,int h,int gap){
+  LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,h<0?h:dp(h),1);lp.leftMargin=dp(gap);b.addView(v,lp);
+ }
+ void immersive(){
+  WindowInsetsController c=getWindow().getInsetsController();
+  if(c!=null){c.setSystemBarsBehavior(2);c.hide(WindowInsets.Type.systemBars());}
+ }
+ public void onCreate(Bundle state){
+  super.onCreate(state);prefs=getSharedPreferences("stretch",0);
+  root=new FrameLayout(this);root.setBackgroundColor(BG);setContentView(root);immersive();
+  args=new Shizuku.UserServiceArgs(new ComponentName(this,Bridge.class)).daemon(false).processNameSuffix("game").version(2);
+  Shizuku.addRequestPermissionResultListener(permission);
+  selected=ComponentName.unflattenFromString(prefs.getString("app",""));
+  if(selected==null){
+   Intent i=getPackageManager().getLaunchIntentForPackage("com.mojang.minecraftpe");
+   if(i!=null)selected=i.getComponent();
+  }
+  showHome();
+ }
+ String key(){return selected==null?"default":"width:"+selected.getPackageName();}
+ void setPercent(int n){
+  percent=n;prefs.edit().putInt(key(),n).apply();
+  amount.setText(n+" %");if(slider.getProgress()!=n-100)slider.setProgress(n-100);
+  if(bubble!=null)bubble.setText(n+"%");
+  if(live!=null)live.setText(n+" %");
+ }
+ SeekBar bar(){
+  SeekBar s=new SeekBar(this);s.setMax(150);
+  android.content.res.ColorStateList tint=android.content.res.ColorStateList.valueOf(MINT);
+  s.setProgressTintList(tint);s.setThumbTintList(tint);s.setContentDescription("Ширина изображения");
+  s.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+   public void onProgressChanged(SeekBar b,int v,boolean user){
+    if(user){if(b==slider)setPercent(100+v);else live.setText((100+v)+" %");}
+   }
+   public void onStartTrackingTouch(SeekBar b){}
+   public void onStopTrackingTouch(SeekBar b){if(b!=slider)resize(100+b.getProgress());}
+  });return s;
+ }
+ void showHome(){
+  root.removeAllViews();home=box(false);home.setPadding(dp(24),dp(10),dp(24),dp(10));root.addView(home);
+  LinearLayout left=box(true),right=box(true);
+  ScrollView a=new ScrollView(this),b=new ScrollView(this);a.addView(left);b.addView(right);
+  part(home,a,-2,0);part(home,b,-2,22);
+  add(left,text("StretchX",26,INK),38,0);
+  add(left,text("Приложение",14,DIM),24,10);
+  LinearLayout pick=box(false);pick.setBackground(bg(CARD,16));pick.setPadding(dp(12),0,dp(14),0);
+  try{
+   if(selected!=null){
+    ActivityInfo info=getPackageManager().getActivityInfo(selected,0);
+    ImageView icon=new ImageView(this);icon.setImageDrawable(info.loadIcon(getPackageManager()));
+    pick.addView(icon,dp(36),dp(36));
+    TextView title=text(info.loadLabel(getPackageManager()).toString(),16,INK);
+    title.setSingleLine();title.setEllipsize(TextUtils.TruncateAt.END);part(pick,title,-2,10);
+   }
+  }catch(Exception e){selected=null;}
+  if(selected==null)part(pick,text("Выбрать приложение",16,INK),-2,0);
+  pick.addView(text("  ›",25,MINT));pick.setOnClickListener(v->choose());add(left,pick,62,4);
+  add(left,button("Запустить с растягом",true,this::connect),50,14);
+  add(left,button("Открыть без растяга",false,()->{
+   if(selected==null){choose();return;}
+   try{startActivity(intent());}catch(Exception e){error(e.toString());}
+  }),44,8);
+  status=text("",13,DIM);status.setTextIsSelectable(true);add(left,status,-2,10);
+  status.setText(Shizuku.pingBinder()?"Shizuku подключён":"Для растяга запусти Shizuku");
+  right.setBackground(bg(CARD,22));right.setPadding(dp(18),dp(16),dp(18),dp(16));
+  LinearLayout line=box(false);part(line,text("Ширина",18,INK),-2,0);
+  amount=text("",22,MINT);line.addView(amount);add(right,line,36,0);
+  slider=bar();add(right,slider,48,4);setPercent(prefs.getInt(key(),130));
+  LinearLayout presets=box(false);
+  for(int[] ratio:new int[][]{{16,10},{4,3},{5,4},{1,1}}){
+   part(presets,button(ratio[0]+":"+ratio[1],false,()->setPercent(Math.min(250,Math.max(100,
+    Math.round(100f*root.getWidth()*ratio[1]/root.getHeight()/ratio[0]))))),44,presets.getChildCount()==0?0:5);
+  }
+  add(right,presets,44,4);
+  add(right,button("Сбросить до 100%",false,()->setPercent(100)),42,10);
+  add(right,text("В игре нажми на процент, чтобы изменить ширину. Кнопку можно перемещать.",13,DIM),-2,12);
+ }
+ void choose(){
+  ArrayList<ResolveInfo> apps=new ArrayList<>(getPackageManager().queryIntentActivities(
+   new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),0));
+  apps.removeIf(r->r.activityInfo.packageName.equals(getPackageName()));
+  apps.sort(new ResolveInfo.DisplayNameComparator(getPackageManager()));
+  Dialog dialog=new Dialog(this);
+  LinearLayout body=box(true);body.setBackgroundColor(BG);body.setPadding(dp(16),dp(8),dp(16),dp(8));
+  LinearLayout top=box(false);EditText search=new EditText(this);search.setHint("Поиск приложений");search.setSingleLine();
+  search.setTextColor(INK);search.setHintTextColor(DIM);part(top,search,50,0);
+  top.addView(button("Закрыть",false,dialog::dismiss),dp(96),dp(42));add(body,top,54,0);
+  ListView list=new ListView(this);body.addView(list,new LinearLayout.LayoutParams(-1,0,1));
+  ArrayList<ResolveInfo> shown=new ArrayList<>(apps);
+  BaseAdapter adapter=new BaseAdapter(){
+   public int getCount(){return shown.size();}
+   public ResolveInfo getItem(int i){return shown.get(i);}
+   public long getItemId(int i){return i;}
+   public View getView(int i,View old,ViewGroup parent){
+    ResolveInfo r=getItem(i);LinearLayout row=box(false);row.setPadding(dp(8),dp(9),dp(8),dp(9));
+    ImageView icon=new ImageView(Main.this);icon.setImageDrawable(r.loadIcon(getPackageManager()));row.addView(icon,dp(36),dp(36));
+    LinearLayout names=box(true);names.addView(text(r.loadLabel(getPackageManager()).toString(),16,INK));
+    names.addView(text(r.activityInfo.packageName,12,DIM));part(row,names,-2,12);return row;
+   }
+  };
+  list.setAdapter(adapter);
+  list.setOnItemClickListener((p,v,i,id)->{
+   ActivityInfo info=shown.get(i).activityInfo;
+   selected=new ComponentName(info.packageName,info.name);
+   prefs.edit().putString("app",selected.flattenToString()).apply();dialog.dismiss();showHome();
+  });
+  search.addTextChangedListener(new TextWatcher(){
+   public void beforeTextChanged(CharSequence s,int a,int b,int c){}
+   public void onTextChanged(CharSequence s,int a,int b,int c){}
+   public void afterTextChanged(Editable s){
+    shown.clear();String q=s.toString().trim().toLowerCase();
+    for(ResolveInfo r:apps)if((r.loadLabel(getPackageManager())+" "+r.activityInfo.packageName).toLowerCase().contains(q))shown.add(r);
+    adapter.notifyDataSetChanged();
+   }
+  });
+  dialog.setContentView(body);dialog.show();dialog.getWindow().setLayout(Math.min(dp(540),root.getWidth()),-1);
+ }
+ Intent intent(){return Intent.makeMainActivity(selected).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);}
+ void error(String msg){status.setTextColor(0xffffb9a7);status.setText(msg);Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
  final Shizuku.OnRequestPermissionResultListener permission=(code,result)->{
-  if(result==0)connect(); else status.setText("Нет разрешения Shizuku");
+  if(result==0)connect();else error("Разреши доступ в Shizuku → Приложения");
  };
  final ServiceConnection connection=new ServiceConnection(){
   public void onServiceConnected(ComponentName n,IBinder b){
    bridge=IBridge.Stub.asInterface(b);
-   if(!isFinishing()&&!isDestroyed()) startGame();
+   if(binding&&!isFinishing()&&!isDestroyed()){binding=false;startGame();}
   }
   public void onServiceDisconnected(ComponentName n){
-   bound=false;bridge=null;stopGame("Связь с Shizuku потеряна");
+   binding=false;bridge=null;if(!isDestroyed())stopGame("Связь с Shizuku потеряна");
   }
  };
- int dp(int d){return Math.round(d*getResources().getDisplayMetrics().density);}
- Button button(String text,Runnable action){
-  Button b=new Button(this);b.setText(text);b.setAllCaps(false);
-  b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff6642ba));
-  b.setOnClickListener(v->action.run());return b;
- }
- TextView line(LinearLayout box,String s,int size){
-  TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(0xffe6dcff);box.addView(v);return v;
- }
- public void onCreate(Bundle state){
-  super.onCreate(state);
-  root=new FrameLayout(this);setContentView(root);root.setBackgroundColor(0xff141124);
-  getWindow().getInsetsController().setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-  getWindow().getInsetsController().hide(WindowInsets.Type.systemBars());
-  ScrollView scroll=new ScrollView(this);root.addView(scroll);
-  LinearLayout box=new LinearLayout(this);scroll.addView(box);box.setOrientation(1);
-  box.setPadding(dp(36),dp(14),dp(36),dp(10));
-  line(box,"StretchX   /   Bedrock",26);
-  label=line(box,"Ширина   130%",18);
-  slider=new SeekBar(this);slider.setMax(100);slider.setProgress(30);
-  slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-   public void onProgressChanged(SeekBar s,int p,boolean user){percent=100+p;label.setText("Ширина   "+percent+"%");}
-   public void onStartTrackingTouch(SeekBar s){}
-   public void onStopTrackingTouch(SeekBar s){}
-  });
-  box.addView(slider,-1,dp(44));
-  LinearLayout row=new LinearLayout(this);box.addView(row);
-  for(int[] pair:new int[][]{{4,3},{5,4},{1,1},{16,10}}){
-   row.addView(button(pair[0]+":"+pair[1],()->{
-    percent=Math.round(100f*root.getWidth()*pair[1]/root.getHeight()/pair[0]);
-    slider.setMax(Math.max(100,percent-100));slider.setProgress(percent-100);
-   }),new LinearLayout.LayoutParams(0,-2,1));
-  }
-  box.addView(button("Запустить Minecraft",this::connect));
-  status=line(box,"Запусти Shizuku и закрой Minecraft перед тестом.",14);
-  args=new Shizuku.UserServiceArgs(new ComponentName(this,Bridge.class)).daemon(false).processNameSuffix("game").version(1);
-  Shizuku.addRequestPermissionResultListener(permission);
- }
  void connect(){
+  if(selected==null){choose();return;}
+  if(binding||game!=null)return;
   try{
-   if(!Shizuku.pingBinder()){status.setText("Сначала запусти Shizuku");return;}
+   if(!Shizuku.pingBinder()){error("Запусти Shizuku и вернись сюда");return;}
    if(Shizuku.checkSelfPermission()!=0){Shizuku.requestPermission(1);return;}
    if(bridge!=null){startGame();return;}
-   if(!bound){status.setText("Подключение…");Shizuku.bindUserService(args,connection);bound=true;}
-  }catch(Exception e){status.setText(e.toString());}
+   binding=true;status.setText("Подключаем Shizuku…");Shizuku.bindUserService(args,connection);
+   ui.postDelayed(()->{if(binding){binding=false;error("Shizuku не ответил. Перезапусти службу и повтори запуск.");}},10000);
+  }catch(Exception e){binding=false;error(e.toString());}
  }
  void startGame(){
   if(game!=null)return;
+  immersive();status.setText("");inputFailed=false;
   TextureView view=new TextureView(this);game=view;
   view.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
    public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){
-    int width=Math.round(w*100f/percent);
     try{
-     t.setDefaultBufferSize(width,h);surface=new Surface(t);
-     display=getSystemService(DisplayManager.class).createVirtualDisplay("StretchX",width,h,getResources().getDisplayMetrics().densityDpi,surface,DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC|DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
+     bufferWidth=Math.round(w*100f/percent);t.setDefaultBufferSize(bufferWidth,h);surface=new Surface(t);
+     display=getSystemService(DisplayManager.class).createVirtualDisplay("StretchX",bufferWidth,h,
+       getResources().getDisplayMetrics().densityDpi,surface,
+       DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC|DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
      if(display==null)throw new IllegalStateException("Дисплей недоступен");
      int id=display.getDisplay().getDisplayId();
+     if(id<=0)throw new IllegalStateException("Нет отдельного дисплея");
      IBridge service=bridge;
+     String component=selected.flattenToString();
+     boolean launched=false;
+     try{
+      startActivity(intent(),ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
+      launched=true;
+     }catch(RuntimeException ignored){ /* secondary display may require shell */ }
+     String target=launched?null:component;
      queue.execute(()->{
-      try{report(view,service.launch(id));}catch(Exception e){report(view,e.toString());}
+      try{
+       String reason=service.launch(id,target);
+       if(reason!=null)ui.post(()->{if(game==view)stopGame(reason);});
+      }catch(Exception e){ui.post(()->{if(game==view)stopGame(e.toString());});}
      });
      view.setOnTouchListener((v,event)->{
+      if(inputFailed)return true;
       MotionEvent copy=MotionEvent.obtain(event);
-      Matrix m=new Matrix();m.setScale((float)width/v.getWidth(),(float)h/v.getHeight());copy.transform(m);
+      Matrix m=new Matrix();m.setScale((float)bufferWidth/v.getWidth(),1f);copy.transform(m);
       queue.execute(()->{
-       try{report(view,service.touch(copy));}catch(Exception e){report(view,e.toString());}finally{copy.recycle();}
+       try{
+        String issue=service.touch(copy);if(issue!=null)inputError(view,issue);
+       }catch(Exception e){inputError(view,e.toString());}finally{copy.recycle();}
       });return true;
      });
-    }catch(Exception e){view.post(()->report(view,e.toString()));}
+     ui.postDelayed(()->{if(game==view&&!hasFrame)stopGame("Нет изображения. Закрой приложение в недавних и повтори. Оно может не поддерживать второй дисплей.");},20000);
+    }catch(Exception e){ui.post(()->{if(game==view)stopGame(e.toString());});}
    }
+   boolean hasFrame;
    public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
-   public void onSurfaceTextureUpdated(SurfaceTexture t){}
+   public void onSurfaceTextureUpdated(SurfaceTexture t){hasFrame=true;}
    public boolean onSurfaceTextureDestroyed(SurfaceTexture t){return true;}
   });
-  root.addView(view);root.addView(button("×",()->stopGame("Сеанс завершён")),new FrameLayout.LayoutParams(dp(48),dp(48),Gravity.END|Gravity.TOP));
+  root.addView(view);overlay();
  }
- void report(TextureView v,String error){
-  if(error!=null)runOnUiThread(()->{if(game==v)stopGame(error);});
+ void inputError(TextureView view,String reason){
+  ui.post(()->{if(game==view&&!inputFailed){inputFailed=true;error("Касания недоступны. "+reason);}});
  }
- void stopGame(String message){
-  game=null;
+ void resize(int n){
+  if(display==null||game==null)return;
+  try{
+   int w=Math.round(game.getWidth()*100f/n),h=game.getHeight();
+   game.getSurfaceTexture().setDefaultBufferSize(w,h);
+   display.resize(w,h,getResources().getDisplayMetrics().densityDpi);
+   bufferWidth=w;setPercent(n);
+  }catch(Exception e){stopGame(e.toString());}
+ }
+ void overlay(){
+  bubble=button(percent+"%",true,()->{});bubble.setAlpha(.88f);
+  bubble.setContentDescription("Настроить растяг");root.addView(bubble,dp(66),dp(44));
+  bubble.setX(dp(20));bubble.setY(dp(30));
+  panel=new FrameLayout(this);panel.setBackground(bg(0xf51b282f,18));
+  LinearLayout body=box(true);body.setPadding(dp(14),dp(10),dp(14),dp(12));panel.addView(body);
+  LinearLayout head=box(false);part(head,text("Ширина",16,INK),-2,0);
+  live=text(percent+" %",16,MINT);head.addView(live);
+  head.addView(button("×",false,()->panel.setVisibility(View.GONE)),dp(42),dp(40));add(body,head,40,0);
+  SeekBar s=bar();s.setProgress(percent-100);add(body,s,48,4);
+  LinearLayout row=box(false);
+  for(int n:new int[]{-5,0,5}){
+   part(row,button(n==0?"100%":n>0?"+5":"−5",false,()->{
+    int next=n==0?100:Math.max(100,Math.min(250,percent+n));s.setProgress(next-100);resize(next);
+   }),42,n<0?0:6);
+  }
+  add(body,row,42,0);add(body,button("Завершить сеанс",false,()->stopGame(null)),42,8);
+  panel.setVisibility(View.GONE);root.addView(panel,dp(270),-2);
+  bubble.setOnClickListener(v->{
+   if(panel.getVisibility()==View.VISIBLE){panel.setVisibility(View.GONE);return;}
+   panel.setX(Math.max(0,Math.min(root.getWidth()-dp(270),v.getX()<root.getWidth()/2?v.getX()+dp(72):v.getX()-dp(276))));
+   panel.setY(Math.max(0,Math.min(root.getHeight()-dp(220),v.getY())));panel.setVisibility(View.VISIBLE);
+  });
+  bubble.setOnTouchListener(new View.OnTouchListener(){
+   float x,y,ox,oy;boolean moved;
+   public boolean onTouch(View v,MotionEvent e){
+    float dx=e.getRawX()-x,dy=e.getRawY()-y;
+    switch(e.getActionMasked()){
+     case MotionEvent.ACTION_DOWN:x=e.getRawX();y=e.getRawY();ox=v.getX();oy=v.getY();moved=false;break;
+     case MotionEvent.ACTION_MOVE:
+      if(Math.hypot(dx,dy)>dp(5))moved=true;
+      if(moved){panel.setVisibility(View.GONE);v.setX(Math.max(0,Math.min(root.getWidth()-v.getWidth(),ox+dx)));
+       v.setY(Math.max(0,Math.min(root.getHeight()-v.getHeight(),oy+dy)));}break;
+     case MotionEvent.ACTION_UP:if(!moved)v.performClick();break;
+    }return true;
+   }
+  });
+ }
+ void stopGame(String reason){
+  game=null;panel=null;bubble=null;live=null;
   if(display!=null){display.release();display=null;}
   if(surface!=null){surface.release();surface=null;}
   while(root.getChildCount()>1)root.removeViewAt(1);
-  status.setText(message);
+  if(reason!=null)error(reason);
  }
- protected void onStop(){stopGame("Сеанс остановлен");super.onStop();}
+ public void onBackPressed(){
+  if(game==null)super.onBackPressed();
+  else if(panel.getVisibility()==View.VISIBLE)panel.setVisibility(View.GONE);
+  else bubble.performClick();
+ }
+ protected void onStop(){
+  binding=false;
+  if(game!=null)stopGame("Сеанс прерван. Приложение могло открыться на основном экране.");
+  super.onStop();
+ }
  protected void onDestroy(){
-  Shizuku.removeRequestPermissionResultListener(permission);
-  if(bound)try{Shizuku.unbindUserService(args,connection,true);}catch(Exception ignored){}
+  ui.removeCallbacksAndMessages(null);Shizuku.removeRequestPermissionResultListener(permission);
+  try{Shizuku.unbindUserService(args,connection,true);}catch(Exception ignored){}
   queue.shutdown();super.onDestroy();
  }
 }
