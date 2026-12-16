@@ -1,0 +1,11 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+ namespace 'io.stretchx'
+ compileSdk 35
+ defaultConfig { minSdk 34; targetSdk 35; versionCode 1; versionName '1.0-alpha' }
+ buildFeatures { aidl true }
+}
+dependencies {
+ implementation 'dev.rikka.shizuku:api:13.1.5'
+ implementation 'dev.rikka.shizuku:provider:13.1.5'
+}
