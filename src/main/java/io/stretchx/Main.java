@@ -22,7 +22,7 @@ public class Main extends Activity {
  SeekBar slider;
  SharedPreferences prefs;
  ComponentName selected;
- int percent; boolean external,attach,edges; int lastWidth=115;
+ int percent; boolean external,attach; int lastWidth=115;
  StretchView game;
  boolean atlas; View preview; TextView run;
  VirtualDisplay display;
@@ -61,7 +61,7 @@ public class Main extends Activity {
  public void onCreate(Bundle state){
   super.onCreate(state);prefs=getSharedPreferences("stretch",0);
   root=new FrameLayout(this);root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff17191c,BG,0xff121512}));setContentView(root);immersive();
-  args=new Shizuku.UserServiceArgs(new ComponentName(this,Bridge.class)).daemon(false).processNameSuffix("game").version(7);
+  args=new Shizuku.UserServiceArgs(new ComponentName(this,Bridge.class)).daemon(false).processNameSuffix("game").version(8);
   getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{
    if(game==null)finish();else onBackPressed();
   });
@@ -77,7 +77,7 @@ public class Main extends Activity {
   android.graphics.Rect r=getWindowManager().getCurrentWindowMetrics().getBounds();
   return Math.max(100,Math.min(250,(int)(100f*r.width()/r.height())));
  }
- String key(){return selected==null?"default":"gpu16:"+selected.getPackageName();}
+ String key(){return selected==null?"default":"uniform17:"+selected.getPackageName();}
  void setPercent(int n){
   n=Math.min(n,maxPercent());percent=n;prefs.edit().putInt(key(),n).apply();
   if(preview!=null)preview.invalidate();
@@ -99,14 +99,14 @@ public class Main extends Activity {
   });return s;
  }
  void showHome(){
-  attach=false;edges=prefs.getBoolean("edges16",true);root.removeAllViews();home=box(false);home.setPadding(dp(24),dp(10),dp(24),dp(10));root.addView(home);
+  attach=false;root.removeAllViews();home=box(false);home.setPadding(dp(24),dp(10),dp(24),dp(10));root.addView(home);
   LinearLayout left=box(true),right=box(true);
   ScrollView a=new ScrollView(this),b=new ScrollView(this);a.addView(left);b.addView(right);
   part(home,a,-2,0);part(home,b,-2,22);
   LinearLayout brand=box(false);
   TextView logo=text("SX",17,BG);logo.setGravity(Gravity.CENTER);logo.setBackground(bg(MINT,12));
   brand.addView(logo,dp(39),dp(39));part(brand,text("StretchX",25,INK),-2,10);
-  brand.addView(text("1.6",13,MINT));add(left,brand,44,0);
+  brand.addView(text("1.7",13,MINT));add(left,brand,44,0);
   atlas=false;
   add(left,text("Выбор игры",14,DIM),24,12);
   LinearLayout pick=box(false);pick.setBackground(bg(CARD,16));pick.setPadding(dp(12),0,dp(14),0);
@@ -122,9 +122,9 @@ public class Main extends Activity {
   }catch(Exception e){selected=null;}
   if(selected==null)part(pick,text("Выбрать приложение",16,INK),-2,0);
   pick.addView(text("  ›",25,MINT));pick.setOnClickListener(v->choose());add(left,pick,62,4);
-  run=button("Запустить",true,()->{attach=false;external=atlas;connect();});add(left,run,50,14);
+  run=button("Запустить",true,()->{attach=false;external=false;connect();});add(left,run,50,14);
   if(atlas)add(left,button("Подключить открытую игру",false,()->{attach=true;external=false;connect();}),46,7);
-  if(atlas)add(left,button("Atlas на втором экране",false,()->{attach=false;external=false;connect();}),44,7);
+  if(atlas)add(left,button("Запуск с переносом окна",false,()->{attach=false;external=true;connect();}),44,7);
   if(atlas)add(left,button("Minecraft напрямую",false,()->{
    Intent mc=getPackageManager().getLaunchIntentForPackage("com.mojang.minecraftpe");
    if(mc==null){error("Установленный Minecraft не найден");return;}
@@ -168,13 +168,7 @@ public class Main extends Activity {
   LinearLayout quick=box(false);
   for(int n:new int[]{100,115,125,140})if(n<=maxPercent())part(quick,button(n+"%",false,()->setPercent(n)),40,n==100?0:6);
   add(right,quick,40,8);
-  Switch mode=new Switch(this);mode.setTextColor(INK);mode.setText("Показывать края");mode.setChecked(edges);
-  TextView info=text("",13,DIM);
-  String keep="Центр шире, края сжаты. Все кнопки видны.";
-  String crop="Равномерное расширение. Края обрезаются.";
-  info.setText(edges?keep:crop);
-  mode.setOnCheckedChangeListener((v,on)->{edges=on;info.setText(on?keep:crop);prefs.edit().putBoolean("edges16",on).apply();});
-  add(right,mode,42,4);add(right,info,-2,0);
+  add(right,text("Равномерно по всей ширине. Боковые края обрезаются. Двойной тап на процент — весь кадр.",13,DIM),-2,10);
   LinearLayout ratios=box(false);
   for(int[] pair:new int[][]{{16,10},{4,3},{5,4},{1,1}}){
    part(ratios,button(pair[0]+":"+pair[1],false,()->{
@@ -184,7 +178,7 @@ public class Main extends Activity {
    }),40,ratios.getChildCount()==0?0:6);
   }
   add(right,ratios,40,6);
-  add(right,text("Двойное нажатие на процент в игре возвращает полный кадр.",13,DIM),-2,12);
+
  }
  void choose(){
   ArrayList<ResolveInfo> apps=new ArrayList<>(getPackageManager().queryIntentActivities(
@@ -261,7 +255,7 @@ public class Main extends Activity {
     StretchView view=game;
     try{
      if(view==null||view.surface!=surface)return;
-     view.change(percent,edges);
+     view.diagnose=atlas;view.change(percent);
      view.size(w,h);
      if(display!=null){
       display.resize(w,h,getResources().getDisplayMetrics().densityDpi);
@@ -280,8 +274,8 @@ public class Main extends Activity {
       if(attach){launched=true;}else if(external){
        Toast.makeText(Main.this,"Запусти Minecraft через Atlas в течение минуты",Toast.LENGTH_LONG).show();
        startActivity(intent());
-      }else startActivity(Intent.makeMainActivity(selected).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|(atlas?0:Intent.FLAG_ACTIVITY_MULTIPLE_TASK)),ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
-      launched=true;
+      }else if(!atlas)startActivity(Intent.makeMainActivity(selected).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|(atlas?0:Intent.FLAG_ACTIVITY_MULTIPLE_TASK)),ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
+      launched=attach||external||!atlas;
      }catch(RuntimeException ignored){if(external)throw ignored;}
      String target=launched?null:component;
      boolean existing=attach;String packageName=selected.getPackageName();
@@ -292,6 +286,7 @@ public class Main extends Activity {
        if(reason!=null)ui.post(()->{if(game==view)stopGame(reason);});
       }catch(Exception e){ui.post(()->{if(game==view)stopGame(e.toString());});}
      });
+     if(atlas)checkAtlas(view);
      view.setOnTouchListener((v,event)->{
       if(inputFailed)return true;
       MotionEvent copy=view.map(event);
@@ -306,6 +301,23 @@ public class Main extends Activity {
   });
   root.addView(game);overlay();
  }
+ int watchId;
+ void checkAtlas(StretchView view){
+  int ticket=++watchId;
+  ui.postDelayed(()->{
+   if(ticket!=watchId||isFinishing()||isDestroyed())return;
+   if(game!=view||background||view.closed||!atlas)return;
+   long now=android.os.SystemClock.elapsedRealtime();
+   if(view.lastLight!=0&&view.lastFrame-view.lastLight<8000){checkAtlas(view);return;}
+   String reason=view.lastFrame==0?"Нет кадров от Android":now-view.lastFrame>8000?
+      "Кадры перестали поступать":"Кадры поступают, но центр экрана тёмный";
+   String mode=attach?"подключение":external?"перенос":"прямой запуск";
+   new AlertDialog.Builder(this).setTitle("Atlas • "+mode)
+    .setMessage(reason+". Если игра загружается, можно подождать.")
+    .setPositiveButton("Подождать",(dialog,which)->checkAtlas(view))
+    .setNegativeButton("Выйти",(dialog,which)->{if(game==view)stopGame(reason);}).show();
+  },16000);
+ }
  void inputError(StretchView view,String reason){
   ui.post(()->{if(game==view&&!inputFailed){inputFailed=true;error("Касания недоступны. "+reason);}});
  }
@@ -314,7 +326,7 @@ public class Main extends Activity {
   if(n==percent||game.getWidth()==0)return;
   n=Math.min(maxPercent(),n);
   if(percent>100)lastWidth=percent;
-  game.change(n,edges);setPercent(n);
+  game.change(n);setPercent(n);
  }
  void overlay(){
   bubble=button(percent+"%",true,()->{});bubble.setAlpha(.88f);
@@ -413,7 +425,15 @@ public class Main extends Activity {
      if(result==null&&attempts>1){
       ui.postDelayed(()->recover(active,attempts-1),follow?800:450);return;
      }
-     if("moved".equals(result)){recoveryCount++;return;}
+     if("moved".equals(result)){
+      recoveryCount++;
+      if(background)try{
+       for(ActivityManager.AppTask task:getSystemService(ActivityManager.class).getAppTasks()){
+        if(task.getTaskInfo().taskId==getTaskId()){task.moveToFront();break;}
+       }
+      }catch(RuntimeException ignored){}
+      return;
+     }
      if(result!=null)recoveryError=result;
      else if(follow)recoveryError="Minecraft не открылся отдельным окном. Попробуй прямой запуск.";
     });
@@ -422,13 +442,14 @@ public class Main extends Activity {
  }
  protected void onStart(){
   super.onStart();background=false;immersive();
+  if(game!=null&&atlas)checkAtlas(game);
   if(game!=null&&external&&recoveryCount==0){
    StretchView pending=game;
    ui.postDelayed(()->{if(game==pending&&recoveryCount==0&&!background)
      stopGame("Atlas не передал окно игры. Попробуй «Atlas на втором экране» или Minecraft напрямую.");},1200);
   }
   if(game!=null&&recoveryError!=null){
-   Toast.makeText(this,recoveryError,Toast.LENGTH_LONG).show();recoveryError=null;
+   String failure=recoveryError;recoveryError=null;stopGame(failure);
   }
  }
  protected void onDestroy(){

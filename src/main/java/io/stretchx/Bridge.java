@@ -20,10 +20,14 @@ public class Bridge extends IBridge.Stub {
    Process p=new ProcessBuilder("/system/bin/cmd","activity","start-activity",
      "--user","current","--display",Integer.toString(id),
      "-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER",
-     "-f","0x18000000","-n",c.flattenToString()).redirectErrorStream(true).start();
+     "-f","0x10200000","-n",c.flattenToString()).redirectErrorStream(true).start();
    StringBuilder out=new StringBuilder();
    try(BufferedReader r=new BufferedReader(new InputStreamReader(p.getInputStream()))){
     for(String line;(line=r.readLine())!=null;)out.append(line).append(" ");
+   }
+   if(out.toString().contains("its current task has been brought to the front")||
+      out.toString().contains("intent has been delivered")){
+    return attachExisting(id,c.getPackageName());
    }
    if(p.waitFor()!=0||out.toString().matches(".*(Error:|Exception|Permission Denial).*"))
     return "Android отклонил запуск. "+out;
@@ -74,6 +78,11 @@ public class Bridge extends IBridge.Stub {
    Object service=Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
    java.util.List<?> tasks=(java.util.List<?>)api.getMethod("getAllRootTaskInfosOnDisplay",int.class).invoke(service,0);
    String mc="com.mojang.minecraftpe";
+   java.util.List<?> already=(java.util.List<?>)api.getMethod("getAllRootTaskInfosOnDisplay",int.class).invoke(service,id);
+   for(Object task:already){
+    ComponentName top=(ComponentName)task.getClass().getField("topActivity").get(task);
+    if(top!=null&&(pkg.equals(top.getPackageName())||mc.equals(top.getPackageName())))return null;
+   }
    int choice=-1,priority=0;
    for(Object task:tasks){
     Class<?> t=task.getClass();
