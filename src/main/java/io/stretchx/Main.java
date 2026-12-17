@@ -22,6 +22,7 @@ public class Main extends Activity {
  SeekBar slider;
  SharedPreferences prefs;
  ComponentName selected;
+ TextView full; boolean menuMode,rebound;
  int percent; boolean external,attach; int lastWidth=115;
  StretchView game;
  boolean atlas; View preview; TextView run;
@@ -61,7 +62,7 @@ public class Main extends Activity {
  public void onCreate(Bundle state){
   super.onCreate(state);prefs=getSharedPreferences("stretch",0);
   root=new FrameLayout(this);root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff17191c,BG,0xff121512}));setContentView(root);immersive();
-  args=new Shizuku.UserServiceArgs(new ComponentName(this,Bridge.class)).daemon(false).processNameSuffix("game").version(8);
+  args=new Shizuku.UserServiceArgs(new ComponentName(this,Bridge.class)).daemon(false).processNameSuffix("game").version(9);
   getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{
    if(game==null)finish();else onBackPressed();
   });
@@ -106,7 +107,7 @@ public class Main extends Activity {
   LinearLayout brand=box(false);
   TextView logo=text("SX",17,BG);logo.setGravity(Gravity.CENTER);logo.setBackground(bg(MINT,12));
   brand.addView(logo,dp(39),dp(39));part(brand,text("StretchX",25,INK),-2,10);
-  brand.addView(text("1.7",13,MINT));add(left,brand,44,0);
+  brand.addView(text("1.8",13,MINT));add(left,brand,44,0);
   atlas=false;
   add(left,text("Выбор игры",14,DIM),24,12);
   LinearLayout pick=box(false);pick.setBackground(bg(CARD,16));pick.setPadding(dp(12),0,dp(14),0);
@@ -168,7 +169,7 @@ public class Main extends Activity {
   LinearLayout quick=box(false);
   for(int n:new int[]{100,115,125,140})if(n<=maxPercent())part(quick,button(n+"%",false,()->setPercent(n)),40,n==100?0:6);
   add(right,quick,40,8);
-  add(right,text("Равномерно по всей ширине. Боковые края обрезаются. Двойной тап на процент — весь кадр.",13,DIM),-2,10);
+  add(right,text("Равномерно по всей ширине. Боковые края обрезаются. «Меню» показывает весь кадр, «Игра» возвращает растяг.",13,DIM),-2,10);
   LinearLayout ratios=box(false);
   for(int[] pair:new int[][]{{16,10},{4,3},{5,4},{1,1}}){
    part(ratios,button(pair[0]+":"+pair[1],false,()->{
@@ -248,14 +249,14 @@ public class Main extends Activity {
  void startGame(){
   if(game!=null)return;
   immersive();status.setText("");inputFailed=false;
-  recoveryCount=0;recoveryError=null;
+  recoveryCount=0;recoveryError=null;menuMode=false;rebound=false;handoffStatus="";
   game=new StretchView(this,percent,new StretchView.Listener(){
    public void failed(String reason){if(game!=null)stopGame(reason);}
    public void ready(Surface surface,int w,int h){
     StretchView view=game;
     try{
      if(view==null||view.surface!=surface)return;
-     view.diagnose=atlas;view.change(percent);
+     view.diagnose=atlas;view.change(menuMode?100:percent);
      view.size(w,h);
      if(display!=null){
       display.resize(w,h,getResources().getDisplayMetrics().densityDpi);
@@ -301,28 +302,79 @@ public class Main extends Activity {
   });
   root.addView(game);overlay();
  }
- int watchId;
+ int watchId; String handoffStatus;
  void checkAtlas(StretchView view){
   int ticket=++watchId;
+  ui.postDelayed(()->{if(ticket==watchId&&game==view&&!background)view.requestRender();},8800);
   ui.postDelayed(()->{
    if(ticket!=watchId||isFinishing()||isDestroyed())return;
    if(game!=view||background||view.closed||!atlas)return;
    long now=android.os.SystemClock.elapsedRealtime();
-   if(view.lastLight!=0&&view.lastFrame-view.lastLight<8000){checkAtlas(view);return;}
+   if(view.lastLight!=0&&now-view.lastLight<8000){checkAtlas(view);return;}
+   if(!rebound&&display!=null&&view.surface!=null&&view.surface.isValid()){
+    rebound=true;
+    try{
+     display.setSurface(null);
+     display.setSurface(view.surface);
+     view.requestRender();
+     IBridge service=bridge;
+     int id=display.getDisplay().getDisplayId();
+     String pkg=selected.getPackageName();
+     queue.execute(()->{
+      try{
+       String info=service.attachExisting(id,pkg);
+       ui.post(()->{if(view==game)handoffStatus=info==null?"Проверено подключение окна.":info;});
+      }catch(Exception e){ui.post(()->{if(view==game)handoffStatus=e.toString();});}
+     });
+     checkAtlas(view);return;
+    }catch(RuntimeException ignored){}
+   }
    String reason=view.lastFrame==0?"Нет кадров от Android":now-view.lastFrame>8000?
       "Кадры перестали поступать":"Кадры поступают, но центр экрана тёмный";
    String mode=attach?"подключение":external?"перенос":"прямой запуск";
    new AlertDialog.Builder(this).setTitle("Atlas • "+mode)
-    .setMessage(reason+". Если игра загружается, можно подождать.")
+    .setMessage(reason+". "+handoffStatus+" Если игра загружается, можно подождать.")
     .setPositiveButton("Подождать",(dialog,which)->checkAtlas(view))
+    .setNeutralButton("Atlas без растяга",(dialog,which)->{
+     if(game!=view)return;
+     stopGame(null);
+     try{startActivity(intent());}catch(Exception e){error(e.toString());}
+    })
     .setNegativeButton("Выйти",(dialog,which)->{if(game==view)stopGame(reason);}).show();
-  },16000);
+  },10000);
  }
  void inputError(StretchView view,String reason){
   ui.post(()->{if(game==view&&!inputFailed){inputFailed=true;error("Касания недоступны. "+reason);}});
  }
+ void showMenu(boolean enabled){
+  if(game==null)return;
+  menuMode=enabled;
+  game.change(enabled?100:percent);
+  full.setText(enabled?"Игра":"Меню");
+  bubble.setText(enabled?"100%":percent+"%");
+  if(panel!=null)panel.setVisibility(View.GONE);
+ }
+ void positionMenu(){
+  if(full==null||bubble==null)return;
+  float x=bubble.getX()+dp(70);
+  if(x+dp(74)>root.getWidth())x=bubble.getX()-dp(78);
+  full.setX(Math.max(0,x));full.setY(bubble.getY());
+ }
+ void backInGame(){
+  if(game==null||display==null||bridge==null)return;
+  panel.setVisibility(View.GONE);
+  int id=display.getDisplay().getDisplayId();IBridge service=bridge;
+  StretchView active=game;
+  queue.execute(()->{
+   try{
+    String issue=service.back(id);
+    if(issue!=null)ui.post(()->{if(game==active)error(issue);});
+   }catch(Exception e){ui.post(()->{if(game==active)error(e.toString());});}
+  });
+ }
  void resize(int n){
   if(display==null||game==null)return;
+  if(menuMode)showMenu(false);
   if(n==percent||game.getWidth()==0)return;
   n=Math.min(maxPercent(),n);
   if(percent>100)lastWidth=percent;
@@ -332,6 +384,8 @@ public class Main extends Activity {
   bubble=button(percent+"%",true,()->{});bubble.setAlpha(.88f);
   bubble.setContentDescription("Настроить растяг");root.addView(bubble,dp(66),dp(44));
   bubble.setX(dp(20));bubble.setY(dp(30));
+  full=button("Меню",false,()->showMenu(!menuMode));
+  full.setAlpha(.92f);root.addView(full,dp(74),dp(44));positionMenu();
   panel=new FrameLayout(this);panel.setBackground(bg(0xfa1d2025,20));panel.setClickable(true);
   LinearLayout body=box(true);body.setPadding(dp(14),dp(10),dp(14),dp(12));panel.addView(body);
   LinearLayout head=box(false);part(head,text("Ширина",16,INK),-2,0);
@@ -347,20 +401,15 @@ public class Main extends Activity {
   add(body,row,42,0);
   LinearLayout actions=box(false);
   part(actions,button("Скрыть всё",false,()->{
-   panel.setVisibility(View.GONE);bubble.setVisibility(View.GONE);
+   panel.setVisibility(View.GONE);bubble.setVisibility(View.GONE);full.setVisibility(View.GONE);
    Toast.makeText(this,"Вернуть панель — жест «Назад»",Toast.LENGTH_SHORT).show();
   }),42,0);
-  part(actions,button("Обновить",false,()->{
-   if(display==null||game==null)return;
-   Surface surface=game.surface;
-   if(surface!=null&&surface.isValid()){
-    display.setSurface(null);display.setSurface(surface);resize(percent);
-   }
-  }),42,6);add(body,actions,42,6);
+  part(actions,button("← Назад",false,this::backInGame),42,6);add(body,actions,42,6);
   add(body,button("Завершить сеанс",false,()->stopGame(null)),40,6);
   panel.setVisibility(View.GONE);root.addView(panel,dp(270),-2);
   bubble.setOnClickListener(v->{
    if(panel.getVisibility()==View.VISIBLE){panel.setVisibility(View.GONE);return;}
+   panel.bringToFront();
    panel.setX(Math.max(0,Math.min(root.getWidth()-dp(270),v.getX()<root.getWidth()/2?v.getX()+dp(72):v.getX()-dp(276))));
    panel.setY(Math.max(0,Math.min(root.getHeight()-dp(264),v.getY())));panel.setVisibility(View.VISIBLE);
   });
@@ -374,13 +423,13 @@ public class Main extends Activity {
      case MotionEvent.ACTION_MOVE:
       if(Math.hypot(dx,dy)>dp(5))moved=true;
       if(moved){panel.setVisibility(View.GONE);v.setX(Math.max(0,Math.min(root.getWidth()-v.getWidth(),ox+dx)));
-       v.setY(Math.max(0,Math.min(root.getHeight()-v.getHeight(),oy+dy)));}break;
+       v.setY(Math.max(0,Math.min(root.getHeight()-v.getHeight(),oy+dy)));positionMenu();}break;
      case MotionEvent.ACTION_UP:
       if(!moved){
        long now=e.getEventTime();
        if(lastTap!=0&&now-lastTap<280){
         ui.removeCallbacks(open);lastTap=0;panel.setVisibility(View.GONE);
-        resize(percent==100?lastWidth:100);s.setProgress(percent-100);
+        showMenu(!menuMode);
        }else{lastTap=now;ui.postDelayed(open,280);}
       }break;
     }return true;
@@ -388,7 +437,7 @@ public class Main extends Activity {
   });
  }
  void stopGame(String reason){
-  StretchView previous=game;game=null;panel=null;bubble=null;live=null;
+  StretchView previous=game;game=null;panel=null;full=null;bubble=null;live=null;
   if(display!=null){display.release();display=null;}
 
   if(previous!=null)previous.finishSession();
@@ -398,7 +447,9 @@ public class Main extends Activity {
  public void onBackPressed(){
   if(game==null)super.onBackPressed();
   else if(panel.getVisibility()==View.VISIBLE)panel.setVisibility(View.GONE);
-  else {bubble.setVisibility(View.VISIBLE);bubble.performClick();}
+  else if(bubble.getVisibility()!=View.VISIBLE){
+   bubble.setVisibility(View.VISIBLE);full.setVisibility(View.VISIBLE);showMenu(true);
+  }else showMenu(!menuMode);
  }
  protected void onStop(){
   binding=false;
@@ -446,7 +497,7 @@ public class Main extends Activity {
   if(game!=null&&external&&recoveryCount==0){
    StretchView pending=game;
    ui.postDelayed(()->{if(game==pending&&recoveryCount==0&&!background)
-     stopGame("Atlas не передал окно игры. Попробуй «Atlas на втором экране» или Minecraft напрямую.");},1200);
+     stopGame("Atlas не передал окно игры. Попробуй «Запустить через Atlas» или Minecraft напрямую.");},1200);
   }
   if(game!=null&&recoveryError!=null){
    String failure=recoveryError;recoveryError=null;stopGame(failure);

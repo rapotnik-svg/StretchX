@@ -105,6 +105,14 @@ public class Bridge extends IBridge.Stub {
    return null;
   }catch(Exception e){return "Подключение окна: "+(e.getCause()==null?e:e.getCause());}
  }
+ public String back(int id){
+  if(id<=0||id!=screen)return "Сеанс закрыт";
+  try{
+   Process p=new ProcessBuilder("/system/bin/input","-d",Integer.toString(id),"keyevent","KEYCODE_BACK").redirectErrorStream(true).start();
+   if(!p.waitFor(3,java.util.concurrent.TimeUnit.SECONDS)){p.destroy();return "Нет ответа Android";}
+   return p.exitValue()==0?null:"Android отклонил возврат";
+  }catch(Exception e){return e.toString();}
+ }
  public String touch(MotionEvent e){
   if(screen<=0)return "Нет дисплея";
   try{
