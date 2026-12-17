@@ -26,7 +26,9 @@ public class Main extends Activity {
  TextureView game;
  Surface surface;
  VirtualDisplay display;
- boolean binding,inputFailed;
+ boolean binding,inputFailed,background;
+ int recoveryCount;
+ String recoveryError;
  IBridge bridge;
  Shizuku.UserServiceArgs args;
  final ExecutorService queue=Executors.newSingleThreadExecutor();
@@ -59,7 +61,7 @@ public class Main extends Activity {
  public void onCreate(Bundle state){
   super.onCreate(state);prefs=getSharedPreferences("stretch",0);
   root=new FrameLayout(this);root.setBackgroundColor(BG);setContentView(root);immersive();
-  args=new Shizuku.UserServiceArgs(new ComponentName(this,Bridge.class)).daemon(false).processNameSuffix("game").version(2);
+  args=new Shizuku.UserServiceArgs(new ComponentName(this,Bridge.class)).daemon(false).processNameSuffix("game").version(3);
   Shizuku.addRequestPermissionResultListener(permission);
   selected=ComponentName.unflattenFromString(prefs.getString("app",""));
   if(selected==null){
@@ -194,11 +196,18 @@ public class Main extends Activity {
  void startGame(){
   if(game!=null)return;
   immersive();status.setText("");inputFailed=false;
+  recoveryCount=0;recoveryError=null;
   TextureView view=new TextureView(this);game=view;
   view.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
    public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){
     try{
+     if(game!=view)return;
      bufferWidth=Math.round(w*100f/percent);t.setDefaultBufferSize(bufferWidth,h);surface=new Surface(t);
+     if(display!=null){
+      display.resize(bufferWidth,h,getResources().getDisplayMetrics().densityDpi);
+      display.setSurface(surface);
+      return;
+     }
      display=getSystemService(DisplayManager.class).createVirtualDisplay("StretchX",bufferWidth,h,
        getResources().getDisplayMetrics().densityDpi,surface,
        DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC|DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY);
@@ -209,7 +218,7 @@ public class Main extends Activity {
      String component=selected.flattenToString();
      boolean launched=false;
      try{
-      startActivity(intent(),ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
+      startActivity(Intent.makeMainActivity(selected).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_MULTIPLE_TASK),ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
       launched=true;
      }catch(RuntimeException ignored){ /* secondary display may require shell */ }
      String target=launched?null:component;
@@ -229,13 +238,21 @@ public class Main extends Activity {
        }catch(Exception e){inputError(view,e.toString());}finally{copy.recycle();}
       });return true;
      });
-     ui.postDelayed(()->{if(game==view&&!hasFrame)stopGame("Нет изображения. Закрой приложение в недавних и повтори. Оно может не поддерживать второй дисплей.");},20000);
+     ui.postDelayed(()->{if(game==view&&!background&&!hasFrame)stopGame("Нет изображения. Закрой приложение в недавних и повтори. Оно может не поддерживать второй дисплей.");},20000);
     }catch(Exception e){ui.post(()->{if(game==view)stopGame(e.toString());});}
    }
    boolean hasFrame;
-   public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){}
+   public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){
+    if(game==view&&w>0&&h>0)resize(percent);
+   }
    public void onSurfaceTextureUpdated(SurfaceTexture t){hasFrame=true;}
-   public boolean onSurfaceTextureDestroyed(SurfaceTexture t){return true;}
+   public boolean onSurfaceTextureDestroyed(SurfaceTexture t){
+    if(game==view){
+     if(display!=null)display.setSurface(null);
+     if(surface!=null){surface.release();surface=null;}
+    }
+    return true;
+   }
   });
   root.addView(view);overlay();
  }
@@ -303,10 +320,36 @@ public class Main extends Activity {
  }
  protected void onStop(){
   binding=false;
-  if(game!=null)stopGame("Сеанс прерван. Приложение могло открыться на основном экране.");
+  background=true;
+  if(game!=null&&display!=null&&bridge!=null&&!isFinishing()&&!isChangingConfigurations()){
+   TextureView active=game;
+   ui.postDelayed(()->{
+    if(!background||game!=active||display==null||bridge==null||recoveryCount>=2)return;
+    int id=display.getDisplay().getDisplayId();
+    String pkg=selected.getPackageName();
+    IBridge service=bridge;
+    queue.execute(()->{
+     try{
+      String result=service.recover(id,pkg);
+      ui.post(()->{
+       if(game!=active||result==null)return;
+       if("moved".equals(result))recoveryCount++;
+       else recoveryError=result;
+      });
+     }catch(Exception ignored){}
+    });
+   },350);
+  }
   super.onStop();
  }
+ protected void onStart(){
+  super.onStart();background=false;immersive();
+  if(game!=null&&recoveryError!=null){
+   Toast.makeText(this,recoveryError,Toast.LENGTH_LONG).show();recoveryError=null;
+  }
+ }
  protected void onDestroy(){
+  stopGame(null);
   ui.removeCallbacksAndMessages(null);Shizuku.removeRequestPermissionResultListener(permission);
   try{Shizuku.unbindUserService(args,connection,true);}catch(Exception ignored){}
   queue.shutdown();super.onDestroy();

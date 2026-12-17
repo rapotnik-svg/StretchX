@@ -20,7 +20,7 @@ public class Bridge extends IBridge.Stub {
    Process p=new ProcessBuilder("/system/bin/cmd","activity","start-activity",
      "--user","current","--display",Integer.toString(id),
      "-a","android.intent.action.MAIN","-c","android.intent.category.LAUNCHER",
-     "-f","0x10200000","-n",c.flattenToString()).redirectErrorStream(true).start();
+     "-f","0x18000000","-n",c.flattenToString()).redirectErrorStream(true).start();
    StringBuilder out=new StringBuilder();
    try(BufferedReader r=new BufferedReader(new InputStreamReader(p.getInputStream()))){
     for(String line;(line=r.readLine())!=null;)out.append(line).append(" ");
@@ -29,6 +29,33 @@ public class Bridge extends IBridge.Stub {
     return "Android отклонил запуск. "+out;
    return null;
   }catch(Exception e){return e.toString();}
+ }
+ // Only relocate a focused, full-screen, single-app task. Never move home or split screen.
+ public String recover(int id,String pkg){
+  if(id<=0||screen!=id||pkg==null)return null;
+  try{
+   Class<?> api=Class.forName("android.app.IActivityTaskManager");
+   Object service=Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+   Object task=api.getMethod("getFocusedRootTaskInfo").invoke(service);
+   if(task==null)return null;
+   Class<?> type=task.getClass();
+   if(type.getField("displayId").getInt(task)!=0)return null;
+   ComponentName top=(ComponentName)type.getField("topActivity").get(task);
+   ComponentName base=(ComponentName)type.getField("baseActivity").get(task);
+   if(top==null||base==null||!pkg.equals(top.getPackageName())||!pkg.equals(base.getPackageName()))return null;
+   int[] children=(int[])type.getField("childTaskIds").get(task);
+   if(children==null||children.length!=1)return null;
+   Object config=type.getField("configuration").get(task);
+   Object window=config.getClass().getField("windowConfiguration").get(config);
+   if((int)window.getClass().getMethod("getWindowingMode").invoke(window)!=1 ||
+      (int)window.getClass().getMethod("getActivityType").invoke(window)!=1)return null;
+   int taskId=type.getField("taskId").getInt(task);
+   if(taskId<0||taskId!=children[0])return null;
+   api.getMethod("moveRootTaskToDisplay",int.class,int.class).invoke(service,taskId,id);
+   return "moved";
+  }catch(Exception e){
+   return "Не удалось вернуть игру на дисплей StretchX. "+(e.getCause()==null?e:e.getCause());
+  }
  }
  public String touch(MotionEvent e){
   if(screen<=0)return "Нет дисплея";
