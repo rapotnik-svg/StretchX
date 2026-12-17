@@ -2,7 +2,7 @@ plugins { id 'com.android.application' version '8.7.3' }
 android {
  namespace 'io.stretchx'
  compileSdk 35
- defaultConfig { minSdk 34; targetSdk 35; versionCode 6; versionName '1.5-alpha' }
+ defaultConfig { minSdk 34; targetSdk 35; versionCode 7; versionName '1.6-alpha' }
  buildFeatures { aidl true }
 }
 dependencies {

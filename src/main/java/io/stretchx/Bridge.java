@@ -66,6 +66,36 @@ public class Bridge extends IBridge.Stub {
    return "Не удалось вернуть игру на дисплей StretchX. "+(e.getCause()==null?e:e.getCause());
   }
  }
+ // Explicit user action after switching back from a running game.
+ public String attachExisting(int id,String pkg){
+  if(id<=0||id!=screen||pkg==null)return "Нет дисплея";
+  try{
+   Class<?> api=Class.forName("android.app.IActivityTaskManager");
+   Object service=Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+   java.util.List<?> tasks=(java.util.List<?>)api.getMethod("getAllRootTaskInfosOnDisplay",int.class).invoke(service,0);
+   String mc="com.mojang.minecraftpe";
+   int choice=-1,priority=0;
+   for(Object task:tasks){
+    Class<?> t=task.getClass();
+    ComponentName top=(ComponentName)t.getField("topActivity").get(task);
+    ComponentName base=(ComponentName)t.getField("baseActivity").get(task);
+    if(top==null||base==null)continue;
+    String a=top.getPackageName(),b=base.getPackageName();
+    if(!(a.equals(pkg)||a.equals(mc))||!(b.equals(pkg)||b.equals(mc)))continue;
+    int[] children=(int[])t.getField("childTaskIds").get(task);
+    if(children==null||children.length!=1)continue;
+    Object cfg=t.getField("configuration").get(task);
+    Object window=cfg.getClass().getField("windowConfiguration").get(cfg);
+    if((int)window.getClass().getMethod("getWindowingMode").invoke(window)!=1 ||
+       (int)window.getClass().getMethod("getActivityType").invoke(window)!=1)continue;
+    int rank=a.equals(mc)?3:a.equals(pkg)&&!top.equals(base)?2:1;
+    if(rank>priority){choice=t.getField("taskId").getInt(task);priority=rank;}
+   }
+   if(choice<0)return "Не найдено полноэкранное окно Atlas или Minecraft. Запусти игру и вернись через недавние приложения.";
+   api.getMethod("moveRootTaskToDisplay",int.class,int.class).invoke(service,choice,id);
+   return null;
+  }catch(Exception e){return "Подключение окна: "+(e.getCause()==null?e:e.getCause());}
+ }
  public String touch(MotionEvent e){
   if(screen<=0)return "Нет дисплея";
   try{
