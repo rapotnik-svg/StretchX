@@ -1,4 +1,4 @@
-name: StretchX
+name: Feser
 on: [push, workflow_dispatch]
 jobs:
   apk:
@@ -16,6 +16,11 @@ jobs:
       - run: gradle assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
         with:
-          name: StretchX
-          path: build/outputs/apk/debug/*.apk
+          name: Feser-Keys
+          path: build/outputs/apk/keys/debug/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Stretch-by-feser
+          path: build/outputs/apk/client/debug/*.apk
           if-no-files-found: error

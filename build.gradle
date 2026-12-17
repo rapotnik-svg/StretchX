@@ -3,9 +3,20 @@ android {
  namespace 'io.stretchx'
  compileSdk 35
  defaultConfig { minSdk 34; targetSdk 35; versionCode 9; versionName '1.8-alpha' }
+ flavorDimensions "app"
+ productFlavors {
+  client { dimension "app"; applicationId "io.feser.stretch" }
+  keys { dimension "app"; applicationId "io.feser.keys" }
+ }
+ sourceSets {
+  main.java.srcDirs = ["src/common/java"]
+  main.aidl.srcDirs = []
+  client.java.srcDirs = ["src/client/java", "src/main/java"]
+  client.aidl.srcDirs = ["src/main/aidl"]
+ }
  buildFeatures { aidl true }
 }
 dependencies {
- implementation 'dev.rikka.shizuku:api:13.1.5'
- implementation 'dev.rikka.shizuku:provider:13.1.5'
+ clientImplementation 'dev.rikka.shizuku:api:13.1.5'
+ clientImplementation 'dev.rikka.shizuku:provider:13.1.5'
 }

@@ -106,7 +106,7 @@ public class Main extends Activity {
   part(home,a,-2,0);part(home,b,-2,22);
   LinearLayout brand=box(false);
   TextView logo=text("SX",17,BG);logo.setGravity(Gravity.CENTER);logo.setBackground(bg(MINT,12));
-  brand.addView(logo,dp(39),dp(39));part(brand,text("StretchX",25,INK),-2,10);
+  brand.addView(logo,dp(39),dp(39));part(brand,text("Stretch by feser",20,INK),-2,10);
   brand.addView(text("1.8",13,MINT));add(left,brand,44,0);
   atlas=false;
   add(left,text("Выбор игры",14,DIM),24,12);
@@ -492,7 +492,11 @@ public class Main extends Activity {
   });
  }
  protected void onStart(){
-  super.onStart();background=false;immersive();
+  super.onStart();
+  try{Gate.valid(this);}catch(Exception failed){
+   startActivity(new Intent(this,Gate.class));finish();return;
+  }
+  background=false;immersive();
   if(game!=null&&atlas)checkAtlas(game);
   if(game!=null&&external&&recoveryCount==0){
    StretchView pending=game;
