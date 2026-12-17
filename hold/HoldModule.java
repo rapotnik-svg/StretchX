@@ -20,7 +20,8 @@ final class HoldModule {
  private boolean enabled,hidden,edit;
  private float cx,cy;
  private int diameter,cps;
- private long lastPress;
+ private final boolean launcher;
+ private int spread;
  private static final int MINT=0xff87eed0, LIGHT=0xffeef6f7;
  private int dp(int d){return Math.round(host.getResources().getDisplayMetrics().density*d);}
  private GradientDrawable shape(int color,int border,int radius){
@@ -38,27 +39,33 @@ final class HoldModule {
   params.leftMargin=dp(x);params.topMargin=dp(y);return params;
  }
  private void load(){
-  cps=prefs.getInt("cps",10);enabled=prefs.getBoolean("enable",false);
+  spread=prefs.getInt("spread",40);cps=prefs.getInt("cps",10);enabled=prefs.getBoolean("enable",false);
   hidden=prefs.getBoolean("hidden",true);diameter=prefs.getInt("diameter",88);
   cx=prefs.getFloat("cx",.84f);cy=prefs.getFloat("cy",.64f);
  }
  private void save(){
-  prefs.edit().putFloat("cx",cx).putFloat("cy",cy).putBoolean("enable",enabled)
+  prefs.edit().putInt("spread",spread).putFloat("cx",cx).putFloat("cy",cy).putBoolean("enable",enabled)
     .putInt("diameter",diameter).putInt("cps",cps).putBoolean("hidden",hidden).apply();
  }
  HoldModule(Activity a,Runnable cancel){
-  host=a;cancelTouches=cancel;prefs=a.getSharedPreferences("HoldTouch",0);load();
+  this(a,cancel,false);
+ }
+ HoldModule(Activity a,Runnable cancel,boolean start){
+  launcher=start;host=a;cancelTouches=cancel;prefs=a.getSharedPreferences("HoldTouch",0);load();
   ring=new View(a){
    final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
    protected void onDraw(Canvas canvas){
     float r=getWidth()/2f;
     p.setStyle(Paint.Style.FILL);p.setColor(0x3374f9d1);canvas.drawCircle(r,r,r-dp(1),p);
     p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(dp(2));p.setColor(MINT);canvas.drawCircle(r,r,r-dp(2),p);
-    canvas.drawLine(r-dp(6),r,r+dp(6),r,p);canvas.drawLine(r,r-dp(6),r,r+dp(6),p);
+    p.setStyle(Paint.Style.FILL);
+    for(int i=0;i<3;i++)canvas.drawCircle(r+dx(i),r+dy(i),Math.min(dp(4),radius()*.65f),p);
    }
   };
   a.addContentView(ring,at(diameter,diameter,0,0));
-  chip=button("",false,this::settings);a.addContentView(chip,at(106,42,18,16));
+  chip=button("",false,this::settings);FrameLayout.LayoutParams cp=at(launcher?148:106,42,18,16);
+  if(launcher){cp.gravity=Gravity.RIGHT|Gravity.TOP;cp.rightMargin=dp(12);cp.topMargin=dp(42);}
+  a.addContentView(chip,cp);
   toolbar=new LinearLayout(a);toolbar.setGravity(Gravity.CENTER_VERTICAL);toolbar.setPadding(dp(8),dp(5),dp(8),dp(5));
   toolbar.setBackground(shape(0xf517242c,0x4487eed0,16));
   sizeLabel=text("",14,LIGHT);toolbar.addView(sizeLabel,dp(58),dp(44));
@@ -80,9 +87,9 @@ final class HoldModule {
  }
  private void paint(){
   boolean first=!prefs.contains("hidden");
-  chip.setText(enabled?"HOLD  "+cps:"HOLD  OFF");
-  chip.setVisibility(!edit&&(!hidden||first)?View.VISIBLE:View.GONE);
-  ring.setVisibility(edit||enabled&&!hidden?View.VISIBLE:View.INVISIBLE);
+  chip.setText(launcher?"Модули · Hold ×3":enabled?"HOLD  "+cps:"HOLD  OFF");
+  chip.setVisibility(!edit&&(launcher||!hidden||first)?View.VISIBLE:View.GONE);
+  ring.setVisibility(!launcher&&(edit||enabled&&!hidden)?View.VISIBLE:View.INVISIBLE);
   toolbar.setVisibility(edit?View.VISIBLE:View.GONE);
   size.setProgress(diameter-32);place();
  }
@@ -90,6 +97,11 @@ final class HoldModule {
   View p=(View)ring.getParent();if(p==null)return;
   ViewGroup.LayoutParams lp=ring.getLayoutParams();
   if(lp.width!=dp(diameter)){lp.width=lp.height=dp(diameter);ring.setLayoutParams(lp);}
+  if(p.getWidth()>0&&p.getHeight()>0){
+   float mx=Math.min(.5f,dp(diameter)*.5f/p.getWidth()),my=Math.min(.5f,dp(diameter)*.5f/p.getHeight());
+   cx=Math.max(mx,Math.min(1-mx,cx));cy=Math.max(my,Math.min(1-my,cy));
+  }
+  ring.invalidate();
   ring.setX(cx*p.getWidth()-dp(diameter)*.5f);ring.setY(cy*p.getHeight()-dp(diameter)*.5f);
   sizeLabel.setText(diameter+" dp");
   if(edit){
@@ -100,38 +112,53 @@ final class HoldModule {
    toolbar.bringToFront();
   }
  }
- boolean key(KeyEvent event){
-  if(event.getKeyCode()!=KeyEvent.KEYCODE_VOLUME_DOWN||event.getAction()!=KeyEvent.ACTION_DOWN||event.getRepeatCount()!=0)return false;
-  long now=event.getEventTime();
-  if(lastPress!=0&&now-lastPress<500){
-   lastPress=0;
-   if(edit)finishEdit(false);else settings();
-   return true;
+ private float radius(){return dp(diameter)*spread/200f;}
+ float dx(int i){return (i==0?0:i==1?-.8660254f:.8660254f)*radius();}
+ float dy(int i){return (i==0?-1f:.5f)*radius();}
+ void resume(){
+  if(launcher||edit)return;
+  load();
+  if(prefs.getBoolean("editNext",false)){
+   prefs.edit().remove("editNext").apply();
+   edit=true;enabled=true;
+   Toast.makeText(host,"Перетащи круг на кнопку удара и нажми «Готово»",Toast.LENGTH_LONG).show();
   }
-  lastPress=now;return false;
+  paint();
  }
  private void settings(){
   if(host.isFinishing()||host.isDestroyed()||(dialog!=null&&dialog.isShowing()))return;
-  cancelTouches.run();
+  cancelTouches.run();if(launcher)load();
   LinearLayout box=new LinearLayout(host);box.setOrientation(1);box.setPadding(dp(18),dp(12),dp(18),dp(12));box.setBackgroundColor(0xff152128);
-  box.addView(text("Hold  /  Удар",21,LIGHT),-1,dp(36));
+  box.addView(text("Hold ×3  ·  Три пальца",21,LIGHT),-1,dp(36));
   Switch on=new Switch(host);on.setText("Тапать при удержании");on.setChecked(enabled);on.setTextColor(LIGHT);box.addView(on,-1,dp(44));
-  TextView label=text("Скорость   "+cps+" CPS",15,MINT);box.addView(label);
+  TextView label=text("Скорость   "+cps+" серий/с",15,MINT);box.addView(label);
   SeekBar speed=new SeekBar(host);speed.setMax(29);speed.setProgress(cps-1);
   speed.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-   public void onProgressChanged(SeekBar s,int n,boolean u){label.setText("Скорость   "+(n+1)+" CPS");}
+   public void onProgressChanged(SeekBar s,int n,boolean u){label.setText("Скорость   "+(n+1)+" серий/с");}
    public void onStartTrackingTouch(SeekBar s){}
    public void onStopTrackingTouch(SeekBar s){}
   });box.addView(speed,-1,dp(42));
+  TextView distance=text("Разброс точек   "+spread+" %",15,MINT);box.addView(distance);
+  SeekBar spacing=new SeekBar(host);spacing.setMax(65);spacing.setProgress(spread-15);
+  spacing.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+   public void onProgressChanged(SeekBar s,int n,boolean u){distance.setText("Разброс точек   "+(n+15)+" %");}
+   public void onStartTrackingTouch(SeekBar s){}
+   public void onStopTrackingTouch(SeekBar s){}
+  });box.addView(spacing,-1,dp(42));
   Switch hide=new Switch(host);hide.setText("Скрыть круг и кнопку HOLD");hide.setTextColor(LIGHT);hide.setChecked(hidden);box.addView(hide,-1,dp(44));
-  box.addView(text("Открыть модуль снова — дважды нажми громкость вниз.",13,0xffbfccd1));
-  Runnable apply=()->{enabled=on.isChecked();hidden=hide.isChecked();cps=speed.getProgress()+1;};
+  box.addView(text("Настройки доступны на главном экране Atlas. Все три точки должны быть внутри кнопки удара.",13,0xffbfccd1));
+  Runnable apply=()->{spread=spacing.getProgress()+15;enabled=on.isChecked();hidden=hide.isChecked();cps=speed.getProgress()+1;};
   LinearLayout actions=new LinearLayout(host);actions.setPadding(0,dp(10),0,0);
   actions.addView(button("Зона и размер",false,()->{
-   apply.run();enabled=true;edit=true;dialog.dismiss();paint();
+   apply.run();dialog.dismiss();
+   if(launcher){
+    save();prefs.edit().putBoolean("editNext",true).apply();
+    Toast.makeText(host,"Запусти Minecraft для настройки круга",Toast.LENGTH_LONG).show();return;
+   }
+   enabled=true;edit=true;paint();
    Toast.makeText(host,"Укажи центр удара. «Готово» включит Hold.",Toast.LENGTH_SHORT).show();
   }),new LinearLayout.LayoutParams(0,dp(44),1));
-  actions.addView(button("Сохранить",true,()->{apply.run();save();dialog.dismiss();paint();}),new LinearLayout.LayoutParams(0,dp(44),1));
+  actions.addView(button("Сохранить",true,()->{apply.run();save();prefs.edit().remove("editNext").apply();dialog.dismiss();paint();}),new LinearLayout.LayoutParams(0,dp(44),1));
   box.addView(actions);
   ScrollView scroll=new ScrollView(host);scroll.addView(box);
   dialog=new AlertDialog.Builder(host).setView(scroll).create();dialog.show();
@@ -150,3 +177,4 @@ final class HoldModule {
   cy=Math.max(.01f,Math.min(.99f,(e.getY()-loc[1])/p.getHeight()));place();
  }
 }
+
