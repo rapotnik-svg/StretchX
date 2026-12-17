@@ -14,8 +14,8 @@ import java.util.concurrent.*;
 import rikka.shizuku.Shizuku;
 
 public class Main extends Activity {
- static final int BG=0xff10191f,CARD=0xff1b282f,SOFT=0xff293a42,INK=0xffecf3f5,
-   DIM=0xffb1c2ca,MINT=0xff84dcc4;
+ static final int BG=0xff0c1020,CARD=0xff191f35,SOFT=0xff2a3352,INK=0xffecf3f5,
+   DIM=0xffb1c2ca,MINT=0xff84e5db;
  FrameLayout root,panel;
  LinearLayout home;
  TextView status,amount,bubble,live;
@@ -23,8 +23,8 @@ public class Main extends Activity {
  SharedPreferences prefs;
  ComponentName selected;
  int percent,bufferWidth;
- TextureView game;
- Surface surface;
+ SurfaceView game;
+ boolean atlas; View preview; TextView run;
  VirtualDisplay display;
  boolean binding,inputFailed,background;
  int recoveryCount;
@@ -60,8 +60,11 @@ public class Main extends Activity {
  }
  public void onCreate(Bundle state){
   super.onCreate(state);prefs=getSharedPreferences("stretch",0);
-  root=new FrameLayout(this);root.setBackgroundColor(BG);setContentView(root);immersive();
-  args=new Shizuku.UserServiceArgs(new ComponentName(this,Bridge.class)).daemon(false).processNameSuffix("game").version(3);
+  root=new FrameLayout(this);root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff242450,BG,0xff102733}));setContentView(root);immersive();
+  args=new Shizuku.UserServiceArgs(new ComponentName(this,Bridge.class)).daemon(false).processNameSuffix("game").version(4);
+  getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT,()->{
+   if(game==null)finish();else onBackPressed();
+  });
   Shizuku.addRequestPermissionResultListener(permission);
   selected=ComponentName.unflattenFromString(prefs.getString("app",""));
   if(selected==null){
@@ -73,6 +76,8 @@ public class Main extends Activity {
  String key(){return selected==null?"default":"width:"+selected.getPackageName();}
  void setPercent(int n){
   percent=n;prefs.edit().putInt(key(),n).apply();
+  if(preview!=null)preview.invalidate();
+  run.setText(n==100?"Запустить   •   без растяга":"Запустить   •   "+n+"%");
   amount.setText(n+" %");if(slider.getProgress()!=n-100)slider.setProgress(n-100);
   if(bubble!=null)bubble.setText(n+"%");
   if(live!=null)live.setText(n+" %");
@@ -94,12 +99,17 @@ public class Main extends Activity {
   LinearLayout left=box(true),right=box(true);
   ScrollView a=new ScrollView(this),b=new ScrollView(this);a.addView(left);b.addView(right);
   part(home,a,-2,0);part(home,b,-2,22);
-  add(left,text("StretchX",26,INK),38,0);
+  LinearLayout brand=box(false);
+  TextView logo=text("↔",25,BG);logo.setGravity(Gravity.CENTER);logo.setBackground(bg(MINT,12));
+  brand.addView(logo,dp(39),dp(39));part(brand,text("StretchX",25,INK),-2,10);
+  brand.addView(text("1.3",13,MINT));add(left,brand,44,0);
+  atlas=false;
   add(left,text("Приложение",14,DIM),24,10);
   LinearLayout pick=box(false);pick.setBackground(bg(CARD,16));pick.setPadding(dp(12),0,dp(14),0);
   try{
    if(selected!=null){
     ActivityInfo info=getPackageManager().getActivityInfo(selected,0);
+    atlas=(info.loadLabel(getPackageManager())+" "+info.packageName).toLowerCase(java.util.Locale.ROOT).contains("atlas");
     ImageView icon=new ImageView(this);icon.setImageDrawable(info.loadIcon(getPackageManager()));
     pick.addView(icon,dp(36),dp(36));
     TextView title=text(info.loadLabel(getPackageManager()).toString(),16,INK);
@@ -108,7 +118,12 @@ public class Main extends Activity {
   }catch(Exception e){selected=null;}
   if(selected==null)part(pick,text("Выбрать приложение",16,INK),-2,0);
   pick.addView(text("  ›",25,MINT));pick.setOnClickListener(v->choose());add(left,pick,62,4);
-  add(left,button("Запустить с растягом",true,this::connect),50,14);
+  run=button("Запустить",true,this::connect);add(left,run,50,14);
+  if(atlas)add(left,button("Minecraft напрямую",false,()->{
+   Intent mc=getPackageManager().getLaunchIntentForPackage("com.mojang.minecraftpe");
+   if(mc==null){error("Установленный Minecraft не найден");return;}
+   selected=mc.getComponent();prefs.edit().putString("app",selected.flattenToString()).apply();showHome();connect();
+  }),42,7);
   add(left,button("Открыть без растяга",false,()->{
    if(selected==null){choose();return;}
    try{startActivity(intent());}catch(Exception e){error(e.toString());}
@@ -118,6 +133,23 @@ public class Main extends Activity {
   right.setBackground(bg(CARD,22));right.setPadding(dp(18),dp(16),dp(18),dp(16));
   LinearLayout line=box(false);part(line,text("Ширина",18,INK),-2,0);
   amount=text("",22,MINT);line.addView(amount);add(right,line,36,0);
+  preview=new View(this){
+   final Paint pen=new Paint(Paint.ANTI_ALIAS_FLAG);
+   protected void onDraw(Canvas c){
+    float w=getWidth(),h=getHeight(),r=Math.min(h*.29f,w*.077f);
+    pen.setStyle(Paint.Style.FILL);pen.setColor(0xff101629);c.drawRoundRect(0,0,w,h,dp(14),dp(14),pen);
+    pen.setColor(0xff222e49);pen.setStrokeWidth(1);
+    for(int x=0;x<w;x+=dp(14))c.drawLine(x,0,x,h,pen);
+    for(int y=0;y<h;y+=dp(14))c.drawLine(0,y,w,y,pen);
+    pen.setStyle(Paint.Style.STROKE);pen.setStrokeWidth(dp(2));pen.setColor(0xffa4afff);
+    c.drawCircle(w*.2f,h*.5f,r,pen);
+    float rx=r*percent/100f;
+    pen.setColor(MINT);c.drawOval(w*.71f-rx,h*.5f-r,w*.71f+rx,h*.5f+r,pen);
+    pen.setColor(0x337ce5db);pen.setStyle(Paint.Style.FILL);c.drawOval(w*.71f-rx,h*.5f-r,w*.71f+rx,h*.5f+r,pen);
+    pen.setColor(INK);pen.setTextSize(dp(19));c.drawText("→",w*.39f,h*.5f+dp(6),pen);
+   }
+  };
+  preview.setContentDescription("Слева исходный круг, справа пример растяга");add(right,preview,64,5);
   slider=bar();add(right,slider,48,4);setPercent(prefs.getInt(key(),130));
   LinearLayout presets=box(false);
   for(int[] ratio:new int[][]{{16,10},{4,3},{5,4},{1,1}}){
@@ -125,8 +157,10 @@ public class Main extends Activity {
     Math.round(100f*root.getWidth()*ratio[1]/root.getHeight()/ratio[0]))))),44,presets.getChildCount()==0?0:5);
   }
   add(right,presets,44,4);
-  add(right,button("Сбросить до 100%",false,()->setPercent(100)),42,10);
-  add(right,text("В игре нажми на процент, чтобы изменить ширину. Кнопку можно перемещать.",13,DIM),-2,12);
+  LinearLayout quick=box(false);
+  for(int n:new int[]{100,130,150})part(quick,button(n+"%",false,()->setPercent(n)),40,n==100?0:6);
+  add(right,quick,40,8);
+  add(right,text("100% — исходная ширина. В игре «Назад» возвращает скрытую панель.",13,DIM),-2,12);
  }
  void choose(){
   ArrayList<ResolveInfo> apps=new ArrayList<>(getPackageManager().queryIntentActivities(
@@ -197,16 +231,19 @@ public class Main extends Activity {
   if(game!=null)return;
   immersive();status.setText("");inputFailed=false;
   recoveryCount=0;recoveryError=null;
-  TextureView view=new TextureView(this);game=view;
-  view.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
-   public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){
+  SurfaceView view=new SurfaceView(this);game=view;
+  view.setSurfaceLifecycle(SurfaceView.SURFACE_LIFECYCLE_FOLLOWS_ATTACHMENT);
+  view.getHolder().addCallback(new SurfaceHolder.Callback(){
+   public void surfaceCreated(SurfaceHolder holder){
     try{
      if(game!=view)return;
-     bufferWidth=Math.round(w*100f/percent);t.setDefaultBufferSize(bufferWidth,h);surface=new Surface(t);
+     int w=view.getWidth(),h=view.getHeight();
+     bufferWidth=Math.round(w*100f/percent);
+     holder.setFixedSize(bufferWidth,h);
+     Surface surface=holder.getSurface();
      if(display!=null){
       display.resize(bufferWidth,h,getResources().getDisplayMetrics().densityDpi);
-      display.setSurface(surface);
-      return;
+      display.setSurface(surface);return;
      }
      display=getSystemService(DisplayManager.class).createVirtualDisplay("StretchX",bufferWidth,h,
        getResources().getDisplayMetrics().densityDpi,surface,
@@ -218,7 +255,7 @@ public class Main extends Activity {
      String component=selected.flattenToString();
      boolean launched=false;
      try{
-      startActivity(Intent.makeMainActivity(selected).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_MULTIPLE_TASK),ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
+      startActivity(Intent.makeMainActivity(selected).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|(atlas?0:Intent.FLAG_ACTIVITY_MULTIPLE_TASK)),ActivityOptions.makeBasic().setLaunchDisplayId(id).toBundle());
       launched=true;
      }catch(RuntimeException ignored){ /* secondary display may require shell */ }
      String target=launched?null:component;
@@ -238,32 +275,28 @@ public class Main extends Activity {
        }catch(Exception e){inputError(view,e.toString());}finally{copy.recycle();}
       });return true;
      });
-     ui.postDelayed(()->{if(game==view&&!background&&!hasFrame)stopGame("Нет изображения. Закрой приложение в недавних и повтори. Оно может не поддерживать второй дисплей.");},20000);
     }catch(Exception e){ui.post(()->{if(game==view)stopGame(e.toString());});}
    }
-   boolean hasFrame;
-   public void onSurfaceTextureSizeChanged(SurfaceTexture t,int w,int h){
-    if(game==view&&w>0&&h>0)resize(percent);
+   public void surfaceChanged(SurfaceHolder holder,int format,int w,int h){
+    if(game==view&&display!=null)display.setSurface(holder.getSurface());
    }
-   public void onSurfaceTextureUpdated(SurfaceTexture t){hasFrame=true;}
-   public boolean onSurfaceTextureDestroyed(SurfaceTexture t){
-    if(game==view){
-     if(display!=null)display.setSurface(null);
-     if(surface!=null){surface.release();surface=null;}
-    }
-    return true;
+   public void surfaceDestroyed(SurfaceHolder holder){
+    if(game==view&&display!=null)display.setSurface(null);
    }
+  });
+  view.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+   if(game==view&&display!=null&&(r-l!=or-ol||b-t!=ob-ot)&&r>l&&b>t)resize(percent);
   });
   root.addView(view);overlay();
  }
- void inputError(TextureView view,String reason){
+ void inputError(SurfaceView view,String reason){
   ui.post(()->{if(game==view&&!inputFailed){inputFailed=true;error("Касания недоступны. "+reason);}});
  }
  void resize(int n){
   if(display==null||game==null)return;
   try{
    int w=Math.round(game.getWidth()*100f/n),h=game.getHeight();
-   game.getSurfaceTexture().setDefaultBufferSize(w,h);
+   game.getHolder().setFixedSize(w,h);
    display.resize(w,h,getResources().getDisplayMetrics().densityDpi);
    bufferWidth=w;setPercent(n);
   }catch(Exception e){stopGame(e.toString());}
@@ -272,7 +305,7 @@ public class Main extends Activity {
   bubble=button(percent+"%",true,()->{});bubble.setAlpha(.88f);
   bubble.setContentDescription("Настроить растяг");root.addView(bubble,dp(66),dp(44));
   bubble.setX(dp(20));bubble.setY(dp(30));
-  panel=new FrameLayout(this);panel.setBackground(bg(0xf51b282f,18));
+  panel=new FrameLayout(this);panel.setBackground(bg(0xfa191f35,20));panel.setClickable(true);
   LinearLayout body=box(true);body.setPadding(dp(14),dp(10),dp(14),dp(12));panel.addView(body);
   LinearLayout head=box(false);part(head,text("Ширина",16,INK),-2,0);
   live=text(percent+" %",16,MINT);head.addView(live);
@@ -284,12 +317,25 @@ public class Main extends Activity {
     int next=n==0?100:Math.max(100,Math.min(250,percent+n));s.setProgress(next-100);resize(next);
    }),42,n<0?0:6);
   }
-  add(body,row,42,0);add(body,button("Завершить сеанс",false,()->stopGame(null)),42,8);
+  add(body,row,42,0);
+  LinearLayout actions=box(false);
+  part(actions,button("Скрыть всё",false,()->{
+   panel.setVisibility(View.GONE);bubble.setVisibility(View.GONE);
+   Toast.makeText(this,"Вернуть панель — жест «Назад»",Toast.LENGTH_SHORT).show();
+  }),42,0);
+  part(actions,button("Обновить",false,()->{
+   if(display==null||game==null)return;
+   Surface surface=game.getHolder().getSurface();
+   if(surface.isValid()){
+    display.setSurface(null);display.setSurface(surface);resize(percent);
+   }
+  }),42,6);add(body,actions,42,6);
+  add(body,button("Завершить сеанс",false,()->stopGame(null)),40,6);
   panel.setVisibility(View.GONE);root.addView(panel,dp(270),-2);
   bubble.setOnClickListener(v->{
    if(panel.getVisibility()==View.VISIBLE){panel.setVisibility(View.GONE);return;}
    panel.setX(Math.max(0,Math.min(root.getWidth()-dp(270),v.getX()<root.getWidth()/2?v.getX()+dp(72):v.getX()-dp(276))));
-   panel.setY(Math.max(0,Math.min(root.getHeight()-dp(220),v.getY())));panel.setVisibility(View.VISIBLE);
+   panel.setY(Math.max(0,Math.min(root.getHeight()-dp(264),v.getY())));panel.setVisibility(View.VISIBLE);
   });
   bubble.setOnTouchListener(new View.OnTouchListener(){
    float x,y,ox,oy;boolean moved;
@@ -309,32 +355,34 @@ public class Main extends Activity {
  void stopGame(String reason){
   game=null;panel=null;bubble=null;live=null;
   if(display!=null){display.release();display=null;}
-  if(surface!=null){surface.release();surface=null;}
+
   while(root.getChildCount()>1)root.removeViewAt(1);
   if(reason!=null)error(reason);
  }
  public void onBackPressed(){
   if(game==null)super.onBackPressed();
   else if(panel.getVisibility()==View.VISIBLE)panel.setVisibility(View.GONE);
-  else bubble.performClick();
+  else {bubble.setVisibility(View.VISIBLE);bubble.performClick();}
  }
  protected void onStop(){
   binding=false;
   background=true;
   if(game!=null&&display!=null&&bridge!=null&&!isFinishing()&&!isChangingConfigurations()){
-   TextureView active=game;
+   SurfaceView active=game;
    ui.postDelayed(()->{
-    if(!background||game!=active||display==null||bridge==null||recoveryCount>=2)return;
+    if(!background||game!=active||display==null||bridge==null||recoveryCount>=1)return;
     int id=display.getDisplay().getDisplayId();
-    String pkg=selected.getPackageName();
+    String pkg=selected.getPackageName();boolean allowMinecraft=atlas;
     IBridge service=bridge;
+    recoveryCount++;
     queue.execute(()->{
      try{
-      String result=service.recover(id,pkg);
+      String answer=service.recover(id,pkg);
+      if(answer==null&&allowMinecraft)answer=service.recover(id,"com.mojang.minecraftpe");
+      final String result=answer;
       ui.post(()->{
        if(game!=active||result==null)return;
-       if("moved".equals(result))recoveryCount++;
-       else recoveryError=result;
+       if(!"moved".equals(result))recoveryError=result;
       });
      }catch(Exception ignored){}
     });

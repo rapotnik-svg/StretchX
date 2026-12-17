@@ -42,7 +42,8 @@ public class Bridge extends IBridge.Stub {
    if(type.getField("displayId").getInt(task)!=0)return null;
    ComponentName top=(ComponentName)type.getField("topActivity").get(task);
    ComponentName base=(ComponentName)type.getField("baseActivity").get(task);
-   if(top==null||base==null||!pkg.equals(top.getPackageName())||!pkg.equals(base.getPackageName()))return null;
+   if(top==null||base==null||!pkg.equals(base.getPackageName()))return null;
+   if(!pkg.equals(top.getPackageName())&&!(pkg.toLowerCase(java.util.Locale.ROOT).contains("atlas")&&"com.mojang.minecraftpe".equals(top.getPackageName())))return null;
    int[] children=(int[])type.getField("childTaskIds").get(task);
    if(children==null||children.length!=1)return null;
    Object config=type.getField("configuration").get(task);
