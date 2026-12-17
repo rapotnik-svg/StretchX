@@ -42,8 +42,16 @@ public class Bridge extends IBridge.Stub {
    if(type.getField("displayId").getInt(task)!=0)return null;
    ComponentName top=(ComponentName)type.getField("topActivity").get(task);
    ComponentName base=(ComponentName)type.getField("baseActivity").get(task);
+   ComponentName entry=ComponentName.unflattenFromString(pkg);
+   if(entry!=null){
+    pkg=entry.getPackageName();
+    if(top==null||top.equals(entry))return null;
+    String activity=top.getClassName().toLowerCase(java.util.Locale.ROOT);
+    if(!top.getPackageName().equals("com.mojang.minecraftpe")&&
+       !activity.contains("minecraft")&&!activity.contains("gameactivity")&&!activity.contains("nativeactivity"))return null;
+   }
    if(top==null||base==null||!pkg.equals(base.getPackageName()))return null;
-   if(!pkg.equals(top.getPackageName())&&!(pkg.toLowerCase(java.util.Locale.ROOT).contains("atlas")&&"com.mojang.minecraftpe".equals(top.getPackageName())))return null;
+   if(!pkg.equals(top.getPackageName())&&!((entry!=null||pkg.toLowerCase(java.util.Locale.ROOT).contains("atlas"))&&"com.mojang.minecraftpe".equals(top.getPackageName())))return null;
    int[] children=(int[])type.getField("childTaskIds").get(task);
    if(children==null||children.length!=1)return null;
    Object config=type.getField("configuration").get(task);
@@ -51,7 +59,7 @@ public class Bridge extends IBridge.Stub {
    if((int)window.getClass().getMethod("getWindowingMode").invoke(window)!=1 ||
       (int)window.getClass().getMethod("getActivityType").invoke(window)!=1)return null;
    int taskId=type.getField("taskId").getInt(task);
-   if(taskId<0||taskId!=children[0])return null;
+   if(taskId<0)return null;
    api.getMethod("moveRootTaskToDisplay",int.class,int.class).invoke(service,taskId,id);
    return "moved";
   }catch(Exception e){
